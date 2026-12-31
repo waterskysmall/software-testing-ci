@@ -8,57 +8,80 @@ on:
   workflow_dispatch:
 
 jobs:
-  serial-baseline:
-    name: Serial Baseline (lab1-lab5, No Cache)
+  serial-no-cache:
+    name: Serial Baseline (Py3.11+3.12, Isolated Venv, No Cache)
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Set up Python 3.11 (no cache)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Run lab1-lab5 serially on Python 3.11 (isolated venvs, no cache)
+        run: |
+          set -euo pipefail
+          for lab in lab1 lab3 lab4; do
+            echo "=== [Py3.11] $lab ==="
+            (
+              cd "$lab"
+              python -m venv .venv-311
+              .venv-311/bin/pip install -q --no-cache-dir -r requirements.txt
+              .venv-311/bin/pytest -v
+              rm -rf .venv-311
+            )
+          done
+          echo "=== [Py3.11] lab5 ==="
+          (
+            cd lab5
+            python -m venv .venv-311
+            .venv-311/bin/pip install -q --no-cache-dir -r requirements.txt
+            .venv-311/bin/python app/api.py > /tmp/lab5_311.log 2>&1 &
+            SERVER_PID=$!
+            trap "kill $SERVER_PID 2>/dev/null || true" EXIT
+            for i in $(seq 1 30); do
+              if curl -sf http://127.0.0.1:5050/api/products >/dev/null; then break; fi
+              [ "$i" -eq 30 ] && { cat /tmp/lab5_311.log; exit 1; }
+              sleep 0.5
+            done
+            .venv-311/bin/pytest -v
+            rm -rf .venv-311
+          )
+
       - name: Set up Python 3.12 (no cache)
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
 
-      - name: Install & run lab1 unit tests
-        working-directory: lab1
+      - name: Run lab1-lab5 serially on Python 3.12 (isolated venvs, no cache)
         run: |
-          python -m pip install --no-cache-dir -r requirements.txt
-          python -m pytest -v --cov=app --cov-report=term-missing
-
-      - name: Note lab2 (pure black-box design, no executable tests)
-        run: echo "lab2 contains black-box specification design only (0 automated test cases)."
-
-      - name: Install & run lab3 white-box unit tests
-        working-directory: lab3
-        run: |
-          python -m pip install --no-cache-dir -r requirements.txt
-          python -m pytest -v --cov=app --cov-report=term-missing
-
-      - name: Install & run lab4 stub & mock tests
-        working-directory: lab4
-        run: |
-          python -m pip install --no-cache-dir -r requirements.txt
-          python -m pytest -v
-
-      - name: Install & run lab5 API tests
-        working-directory: lab5
-        run: |
-          python -m pip install --no-cache-dir -r requirements.txt
-          python app/api.py > /tmp/lab5_api.log 2>&1 &
-          SERVER_PID=$!
-          trap "kill $SERVER_PID 2>/dev/null || true" EXIT
-          for i in $(seq 1 30); do
-            if curl -sf http://127.0.0.1:5050/api/products >/dev/null; then
-              echo "lab5 API ready on attempt $i"
-              break
-            fi
-            if [ "$i" -eq 30 ]; then
-              echo "lab5 API failed to start:"
-              cat /tmp/lab5_api.log
-              exit 1
-            fi
-            sleep 0.5
+          set -euo pipefail
+          for lab in lab1 lab3 lab4; do
+            echo "=== [Py3.12] $lab ==="
+            (
+              cd "$lab"
+              python -m venv .venv-312
+              .venv-312/bin/pip install -q --no-cache-dir -r requirements.txt
+              .venv-312/bin/pytest -v
+              rm -rf .venv-312
+            )
           done
-          python -m pytest -v
+          echo "=== [Py3.12] lab5 ==="
+          (
+            cd lab5
+            python -m venv .venv-312
+            .venv-312/bin/pip install -q --no-cache-dir -r requirements.txt
+            .venv-312/bin/python app/api.py > /tmp/lab5_312.log 2>&1 &
+            SERVER_PID=$!
+            trap "kill $SERVER_PID 2>/dev/null || true" EXIT
+            for i in $(seq 1 30); do
+              if curl -sf http://127.0.0.1:5050/api/products >/dev/null; then break; fi
+              [ "$i" -eq 30 ] && { cat /tmp/lab5_312.log; exit 1; }
+              sleep 0.5
+            done
+            .venv-312/bin/pytest -v
+            rm -rf .venv-312
+          )
