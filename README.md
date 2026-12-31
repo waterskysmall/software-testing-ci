@@ -12,4 +12,5 @@ Automated CI pipeline for Software Testing Labs 1-5 using GitHub Actions.
 
 ## Workflow
 
-Triggered on `push`, `pull_request`, and manual `workflow_dispatch`. Any test failure returns a non-zero exit code and blocks PR merge.
+Triggered on `push`, `pull_request`, and manual `workflow_dispatch`.
+Runs 4 parallel matrix jobs (`unit-tests` and `api-tests` across Python 3.11 and 3.12) with `actions/cache@v4` virtualenv caching keyed by `requirements.txt` hash. Any test failure returns a non-zero exit code and blocks PR merge via required status checks.
