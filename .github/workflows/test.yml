@@ -7,81 +7,107 @@ on:
     branches: ["main", "master"]
   workflow_dispatch:
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  serial-no-cache:
-    name: Serial Baseline (Py3.11+3.12, Isolated Venv, No Cache)
+  unit-tests:
+    name: Unit Tests (lab1/lab3/lab4, Py${{ matrix.python-version }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12"]
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Python 3.11 (no cache)
+      - name: Set up Python ${{ matrix.python-version }}
         uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: ${{ matrix.python-version }}
 
-      - name: Run lab1-lab5 serially on Python 3.11 (isolated venvs, no cache)
+      - name: Cache unit-test virtualenv
+        id: venv-cache
+        uses: actions/cache@v4
+        with:
+          path: .venv-unit
+          key: ${{ runner.os }}-py${{ matrix.python-version }}-unit-venv-${{ hashFiles('lab1/requirements.txt', 'lab3/requirements.txt', 'lab4/requirements.txt') }}
+          restore-keys: |
+            ${{ runner.os }}-py${{ matrix.python-version }}-unit-venv-
+
+      - name: Create unit-test virtualenv and install dependencies (on cache miss)
+        if: steps.venv-cache.outputs.cache-hit != 'true'
         run: |
-          set -euo pipefail
-          for lab in lab1 lab3 lab4; do
-            echo "=== [Py3.11] $lab ==="
-            (
-              cd "$lab"
-              python -m venv .venv-311
-              .venv-311/bin/pip install -q --no-cache-dir -r requirements.txt
-              .venv-311/bin/pytest -v
-              rm -rf .venv-311
-            )
-          done
-          echo "=== [Py3.11] lab5 ==="
-          (
-            cd lab5
-            python -m venv .venv-311
-            .venv-311/bin/pip install -q --no-cache-dir -r requirements.txt
-            .venv-311/bin/python app/api.py > /tmp/lab5_311.log 2>&1 &
-            SERVER_PID=$!
-            trap "kill $SERVER_PID 2>/dev/null || true" EXIT
-            for i in $(seq 1 30); do
-              if curl -sf http://127.0.0.1:5050/api/products >/dev/null; then break; fi
-              [ "$i" -eq 30 ] && { cat /tmp/lab5_311.log; exit 1; }
-              sleep 0.5
-            done
-            .venv-311/bin/pytest -v
-            rm -rf .venv-311
-          )
+          python -m venv .venv-unit
+          .venv-unit/bin/pip install -q -r lab1/requirements.txt -r lab3/requirements.txt -r lab4/requirements.txt
 
-      - name: Set up Python 3.12 (no cache)
+      - name: Run lab1 unit tests with coverage
+        working-directory: lab1
+        run: ../.venv-unit/bin/pytest -v --cov=app --cov-report=term-missing
+
+      - name: Note lab2 (pure black-box design, 0 executable tests)
+        run: echo "lab2 is pure black-box specification design (0 automated cases)."
+
+      - name: Run lab3 white-box unit tests with coverage
+        working-directory: lab3
+        run: ../.venv-unit/bin/pytest -v --cov=app --cov-report=term-missing
+
+      - name: Run lab4 stub & mock tests
+        working-directory: lab4
+        run: ../.venv-unit/bin/pytest -v
+
+  api-tests:
+    name: API Tests (lab5, Py${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12"]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
         uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: ${{ matrix.python-version }}
 
-      - name: Run lab1-lab5 serially on Python 3.12 (isolated venvs, no cache)
+      - name: Cache api-test virtualenv
+        id: venv-cache
+        uses: actions/cache@v4
+        with:
+          path: .venv-api
+          key: ${{ runner.os }}-py${{ matrix.python-version }}-api-venv-${{ hashFiles('lab5/requirements.txt') }}
+          restore-keys: |
+            ${{ runner.os }}-py${{ matrix.python-version }}-api-venv-
+
+      - name: Create api-test virtualenv and install dependencies (on cache miss)
+        if: steps.venv-cache.outputs.cache-hit != 'true'
+        run: |
+          python -m venv .venv-api
+          .venv-api/bin/pip install -q -r lab5/requirements.txt
+
+      - name: Start Flask API and run lab5 contract tests
+        working-directory: lab5
         run: |
           set -euo pipefail
-          for lab in lab1 lab3 lab4; do
-            echo "=== [Py3.12] $lab ==="
-            (
-              cd "$lab"
-              python -m venv .venv-312
-              .venv-312/bin/pip install -q --no-cache-dir -r requirements.txt
-              .venv-312/bin/pytest -v
-              rm -rf .venv-312
-            )
+          ../.venv-api/bin/python app/api.py > /tmp/lab5_api.log 2>&1 &
+          SERVER_PID=$!
+          trap "kill $SERVER_PID 2>/dev/null || true" EXIT
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:5050/api/products >/dev/null; then
+              echo "lab5 API ready on attempt $i"
+              break
+            fi
+            if [ "$i" -eq 30 ]; then
+              echo "lab5 API failed to start:"
+              cat /tmp/lab5_api.log
+              exit 1
+            fi
+            sleep 0.5
           done
-          echo "=== [Py3.12] lab5 ==="
-          (
-            cd lab5
-            python -m venv .venv-312
-            .venv-312/bin/pip install -q --no-cache-dir -r requirements.txt
-            .venv-312/bin/python app/api.py > /tmp/lab5_312.log 2>&1 &
-            SERVER_PID=$!
-            trap "kill $SERVER_PID 2>/dev/null || true" EXIT
-            for i in $(seq 1 30); do
-              if curl -sf http://127.0.0.1:5050/api/products >/dev/null; then break; fi
-              [ "$i" -eq 30 ] && { cat /tmp/lab5_312.log; exit 1; }
-              sleep 0.5
-            done
-            .venv-312/bin/pytest -v
-            rm -rf .venv-312
-          )
+          ../.venv-api/bin/pytest -v
